@@ -18,7 +18,8 @@ Built as a take-home project with Next.js (App Router), TypeScript, Clerk, Conve
 8. [Security and data-minimisation decisions](#security-and-data-minimisation-decisions)
 9. [Tests](#tests)
 10. [What would change for production](#what-would-change-for-production)
-11. [Known limits](#known-limits)
+11. [How this was checked](#how-this-was-checked)
+12. [Known limits](#known-limits)
 
 ## What is built
 
@@ -135,7 +136,7 @@ There is no public function that grants admin, so there is nothing for an attack
 
 ## Local setup
 
-You need Node.js 20.19 or newer, Docker, a free Clerk account and a free Convex account.
+You need Node.js 22 or newer, Docker, a free Clerk account and a free Convex account.
 
 ### 1. Install
 
@@ -159,7 +160,15 @@ cp .env.example .env.local
 npx convex dev
 ```
 
-The first run asks you to log in and name a project. Choose a **local deployment** when asked if you want n8n and Convex to reach each other without a tunnel (see step 5). It writes `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` into `.env.local`, then stops with a message that `CLERK_JWT_ISSUER_DOMAIN` is missing. Set it, using the URL from step 2:
+The first run asks you to log in and name a project. It writes `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` into `.env.local`, then stops with a message that `CLERK_JWT_ISSUER_DOMAIN` is missing.
+
+By default this is a cloud dev deployment. For the n8n part I recommend switching to a local one, so Convex and n8n can reach each other on your machine without a tunnel (see step 5):
+
+```bash
+npx convex deployment select local
+```
+
+Environment variables are stored per deployment, so set the ones below after choosing. First, the Clerk URL from step 2:
 
 ```bash
 npx convex env set CLERK_JWT_ISSUER_DOMAIN https://verb-noun-00.clerk.accounts.dev
@@ -214,7 +223,7 @@ Open [http://localhost:5678](http://localhost:5678) once and create the n8n owne
 npm run n8n:import
 ```
 
-That imports the three files in `n8n/workflows`, activates the two that have triggers, and restarts n8n so the webhook and the schedule are registered.
+That imports the three files in `n8n/workflows` and publishes them. n8n registers the webhook and the schedule a few seconds later.
 
 ### 6. Run the app
 
@@ -230,7 +239,7 @@ npx convex run users:setRole '{"email":"you@example.com","role":"admin"}'
 
 ### 7. Try the automations
 
-- **Notification:** sign in as a second user in a private window and request one of the first user's tools. In n8n, open **Executions** to see the run. `docker compose logs n8n` shows the mock message. The loan card in the app shows "Notification sent just now".
+- **Notification:** sign in as a second user in a private window and request one of the first user's tools. In n8n, open **Executions** and click the run: the output of "Send notification (mock)" is the message that would have been sent, with the address masked. The loan card in the app shows "Notification sent just now".
 - **Overdue reminder:** you cannot request a loan in the past through the app, so shorten one in the Convex dashboard: open the `loans` table, pick an approved loan and set `endDate` to a past date. Then open the "LendLoop - Overdue reminders" workflow in n8n and click **Execute workflow**. The loan card shows "Reminder sent just now". Run it again and nothing new is sent or stored.
 - **Failure path:** stop `npx convex dev` (local deployment) or change `N8N_TO_LENDLOOP_SECRET` in n8n, then execute the overdue workflow. The run fails, and the error handler workflow runs. Once Convex is reachable again, failures appear on the admin page.
 
@@ -294,13 +303,13 @@ The UI hides buttons a user cannot use, and `proxy.ts` keeps signed-out visitors
 
 ## The n8n workflows
 
-The three files in `n8n/workflows` are exports from a running n8n instance. They contain no secrets and no credentials.
+The three files in `n8n/workflows` were exported from a running n8n 2.50 instance after testing. I trimmed the fields that only mean something on that instance (owner project, version ids, timestamps) so they import cleanly elsewhere. They contain no secrets and no credentials.
 
 ### 1. Loan event notification
 
 `Webhook → Verify signature → Signature valid? → Send notification (mock) → Respond 200`
 
-Convex calls this webhook when a request is created, approved, declined, cancelled or marked returned. The Verify node checks the HMAC over the raw request body, then passes on only seven named fields. Headers and anything else in the request stop there. The mock node logs the message with the email address masked. A request with a bad signature gets a 401 and then fails the run on purpose, so it reaches the error workflow and somebody sees it.
+Convex calls this webhook when a request is created, approved, declined, cancelled or marked returned. The Verify node checks the HMAC over the raw request body, then passes on only seven named fields. Headers and anything else in the request stop there. The mock node sends nothing. It returns the message, with the email address masked, as its output, which n8n keeps in the execution log. A request with a bad signature gets a 401 and then fails the run on purpose, so it reaches the error workflow and somebody sees it.
 
 The recipient is always the other party: the owner hears about new and cancelled requests, the borrower hears about decisions and returns.
 
@@ -312,9 +321,9 @@ Convex decides what is overdue (approved, end date before today, no successful r
 
 ### 3. Error handler
 
-`On workflow error → Log and sign failure report → Record failure in Convex`
+`On workflow error → Sign failure report → Record failure in Convex`
 
-Both workflows above name this one as their error workflow. It logs the failure and reports the workflow name, the node, the execution id and the error text to Convex, where admins see it in the app.
+Both workflows above name this one as their error workflow. It reports the workflow name, the node, the execution id and the error text to Convex, where admins see it in the app.
 
 ### Signing
 
@@ -389,7 +398,7 @@ Email addresses never reach a browser. They are read in exactly two server-side 
 
 **Other choices**
 
-- The mock notifier masks email addresses, so they do not sit in container logs. n8n does keep execution data, which includes the webhook payload, so execution history is pruned after 14 days.
+- The mock nodes mask email addresses in their output. n8n does keep execution data, which includes the incoming webhook payload, so execution history is pruned after 14 days.
 - Failure reports carry the error text only, never the item that failed.
 - The n8n port is bound to `127.0.0.1`.
 - The n8n image is pinned to an exact version.
@@ -437,9 +446,16 @@ npm run lint
 - **Privacy.** A retention policy for finished loans and automation events, account deletion that removes the user row and anonymises their loans, and a short privacy notice at sign-up.
 - **Delivery pipeline.** CI that runs typecheck, lint and tests on every push, Convex preview deployments per branch, and separate Clerk and Convex production instances.
 
+## How this was checked
+
+- `npm test`, `npm run typecheck`, `npm run lint` and `next build` all pass.
+- The integration was run end to end on one machine: a local Convex backend and n8n 2.50.21, with the three workflows imported from the files in this repo. A new loan in Convex produced a signed webhook that n8n verified and answered, and Convex recorded it as sent. An unsigned call to the webhook got a 401, triggered the error workflow, and appeared in Convex as a failure. The overdue pipeline fetched one overdue loan, wrote the reminder back, and on two further runs found nothing to send and stored nothing new.
+- Two things were not exercised. That machine had no Docker, so n8n was started directly with Node using the same environment variables as `docker-compose.yml`; the compose file itself has not been run. And the pages were compiled and type-checked but not clicked through in a browser against a real Clerk application.
+
 ## Known limits
 
+
 - Tools are either available or on loan. There is no calendar view of future bookings, although the server does reject overlapping approved loans.
-- The notification and reminder senders are mocks that log.
+- The notification and reminder senders are mocks. They record the message in the n8n execution log and send nothing.
 - No image uploads, search or messaging between neighbours.
 - The frontend has no automated tests. The rules it relies on are tested at the Convex layer.

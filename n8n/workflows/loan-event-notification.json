@@ -1,0 +1,202 @@
+{
+  "id": "lendloopLoanEvent1",
+  "name": "LendLoop - Loan event notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-event",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "lendloop-loan-event"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verifies the HMAC signature Convex put on this webhook before anything\n// else looks at the payload. Mirrors convex/lib/hmac.ts.\nconst crypto = require('crypto');\nconst TOLERANCE_SECONDS = 300;\n\nconst secret = $env.LENDLOOP_TO_N8N_SECRET;\nif (!secret) throw new Error('LENDLOOP_TO_N8N_SECRET is not set on the n8n container');\n\nconst request = $input.first();\n// The exact bytes Convex sent. The parsed JSON is not used for verification,\n// because re-serialising it could change the bytes.\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\nconst header = String(request.json.headers['x-lendloop-signature'] || '');\n\nconst parts = {};\nfor (const part of header.split(',')) {\n  const eq = part.indexOf('=');\n  if (eq > 0) parts[part.slice(0, eq).trim()] = part.slice(eq + 1).trim();\n}\n\nlet reason = null;\nif (!header) reason = 'missing';\nelse if (!/^\\d{1,12}$/.test(parts.t || '') || !/^[0-9a-f]{64}$/.test(parts.v1 || '')) reason = 'malformed';\nelse if (Math.abs(Math.floor(Date.now() / 1000) - Number(parts.t)) > TOLERANCE_SECONDS) reason = 'stale';\nelse {\n  const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${raw}`).digest();\n  // Constant-time comparison, so response timing leaks nothing about the digest.\n  if (!crypto.timingSafeEqual(expected, Buffer.from(parts.v1, 'hex'))) reason = 'mismatch';\n}\n\nif (reason) return [{ json: { valid: false, reason } }];\n\n// Pass on only the fields the notification needs. Headers and anything\n// unexpected in the body stop here.\nconst p = JSON.parse(raw);\nreturn [{\n  json: {\n    valid: true,\n    eventId: p.eventId,\n    event: p.event,\n    loanId: p.loanId,\n    toolName: p.toolName,\n    startDate: p.startDate,\n    endDate: p.endDate,\n    recipient: { firstName: p.recipient.firstName, email: p.recipient.email },\n  },\n}];\n"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock notification. Nothing is sent: the message this run would have\n// delivered is returned as this node's output, where it is kept in the n8n\n// execution log. To send for real, replace this node with a Send Email or\n// Slack node and pick an n8n credential for it. It needs only these fields.\nconst maskEmail = (email) => email.replace(/^(.).*(@.*)$/, '$1***$2');\n\nconst e = $input.first().json;\nconst dates = e.startDate === e.endDate ? e.startDate : `${e.startDate} to ${e.endDate}`;\nconst messages = {\n  'loan.requested': `Someone asked to borrow your ${e.toolName} (${dates}). Open LendLoop to answer.`,\n  'loan.approved': `Your request for the ${e.toolName} (${dates}) was approved.`,\n  'loan.declined': `Your request for the ${e.toolName} (${dates}) was declined.`,\n  'loan.cancelled': `The request for your ${e.toolName} (${dates}) was cancelled.`,\n  'loan.returned': `Thanks for returning the ${e.toolName}.`,\n};\nif (!messages[e.event]) throw new Error(`Unknown loan event: ${e.event}`);\n\nreturn [{\n  json: {\n    eventId: e.eventId,\n    event: e.event,\n    channel: 'mock-log',\n    delivered: true,\n    // The address is masked so it is not repeated in this node's stored output.\n    to: maskEmail(e.recipient.email),\n    message: `Hi ${e.recipient.firstName}, ${messages[e.event]}`,\n  },\n}];\n"
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Send notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, eventId: $json.eventId } }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'invalid signature' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "=Rejected loan event webhook: signature {{ $('Verify signature').first().json.reason }}"
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "Flag rejected request",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        880,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Send notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 401": {
+      "main": [
+        [
+          {
+            "node": "Flag rejected request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloopErrors01",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "active": false
+}
