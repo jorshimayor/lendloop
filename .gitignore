@@ -39,3 +39,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# keep the templates, ignore the real values
+!.env.example
+!n8n/.env.example
+
+# local n8n data, if run outside Docker
+/n8n/.data/
+
+# local Convex backend state
+/.convex/

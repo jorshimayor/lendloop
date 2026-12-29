@@ -1,0 +1,42 @@
+# Self-hosted n8n for LendLoop's automations.
+#
+#   cp n8n/.env.example n8n/.env   # then fill it in
+#   docker compose up -d
+#   npm run n8n:import             # loads and activates the three workflows
+#
+# The editor is at http://localhost:5678.
+
+services:
+  n8n:
+    # Pinned so a new n8n release cannot change behaviour underneath us.
+    image: docker.n8n.io/n8nio/n8n:2.50.21
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only. Put a TLS reverse proxy in front for anything else.
+      - "127.0.0.1:5678:5678"
+    env_file:
+      - ./n8n/.env
+    environment:
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      # The Code nodes sign and verify with Node's built-in crypto module.
+      # Nothing else is allowed, and no third-party packages.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Lets workflows read the LENDLOOP_* variables above through $env, so the
+      # secrets never appear in workflow JSON. See README "Secrets in n8n".
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Keep failed runs visible, and prune old data.
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: all
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "336"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+    extra_hosts:
+      # Lets the container reach a Convex backend running on the host (Linux needs this line).
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  n8n_data:
