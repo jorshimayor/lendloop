@@ -15,8 +15,9 @@ export const store = mutation({
   handler: async (ctx) => {
     const identity = (await ctx.auth.getUserIdentity()) ?? unauthenticated();
     const name = identity.name ?? identity.givenName ?? "Neighbour";
-    // Only keep an address Clerk has verified; notifications go to it.
-    const email = identity.emailVerified === false ? undefined : identity.email;
+    // Only keep an address Clerk says is verified; notifications go to it.
+    // A token without the claim counts as unverified.
+    const email = identity.emailVerified === true ? identity.email : undefined;
 
     const existing = await currentUser(ctx);
     if (existing) {

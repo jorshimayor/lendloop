@@ -153,6 +153,15 @@ cp .env.example .env.local
 1. Create an application at [dashboard.clerk.com](https://dashboard.clerk.com). Email sign-in is enough.
 2. Open **API keys** and copy the publishable key and the secret key into `.env.local` as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`.
 3. Activate the Convex integration at [dashboard.clerk.com/apps/setup/convex](https://dashboard.clerk.com/apps/setup/convex) and copy the **Frontend API URL** it shows. It looks like `https://verb-noun-00.clerk.accounts.dev`.
+4. Open [**Sessions**](https://dashboard.clerk.com/~/sessions) and, under **Customize session token**, add these three claims. Keep the `aud` claim if the integration has put one there. Clerk leaves name and email out of the session token by default. Without them everyone appears as "Neighbour", notifications have no address, and `users:setRole` cannot find anyone.
+
+   ```json
+   {
+     "name": "{{user.full_name}}",
+     "email": "{{user.primary_email_address}}",
+     "email_verified": "{{user.email_verified}}"
+   }
+   ```
 
 ### 3. Create the Convex project
 
@@ -450,7 +459,8 @@ npm run lint
 
 - `npm test`, `npm run typecheck`, `npm run lint` and `next build` all pass.
 - The integration was run end to end on one machine: a local Convex backend and n8n 2.50.21, with the three workflows imported from the files in this repo. A new loan in Convex produced a signed webhook that n8n verified and answered, and Convex recorded it as sent. An unsigned call to the webhook got a 401, triggered the error workflow, and appeared in Convex as a failure. The overdue pipeline fetched one overdue loan, wrote the reminder back, and on two further runs found nothing to send and stored nothing new.
-- Two things were not exercised. That machine had no Docker, so n8n was started directly with Node using the same environment variables as `docker-compose.yml`; the compose file itself has not been run. And the pages were compiled and type-checked but not clicked through in a browser against a real Clerk application.
+- The pages were clicked through in a browser against a Clerk development app and a Convex cloud dev deployment, with three test users. The lender listed a tool, the borrower requested it, the lender approved it and marked it returned. The admin marked the lender as trusted and removed the listing. Signed-out visitors were redirected to sign-in, and a non-admin was refused the admin page. n8n was not connected to that deployment, so its notifications showed as failed.
+- Not exercised: that machine had no Docker, so n8n was started directly with Node using the same environment variables as `docker-compose.yml`. The compose file itself has not been run.
 
 ## Known limits
 

@@ -308,12 +308,15 @@ describe("roles cannot be self-assigned", () => {
     ]);
   });
 
-  test("an unverified email is not stored", async () => {
+  test.each([
+    ["Clerk says it is unverified", { emailVerified: false }],
+    ["the token does not say", {}],
+  ])("an email is not stored when %s", async (_case, claims) => {
     const { t } = await setup();
     const eve = t.withIdentity({
       name: "Eve",
       email: "root@example.com",
-      emailVerified: false,
+      ...claims,
       tokenIdentifier: "https://clerk.test|eve",
     });
     await eve.mutation(api.users.store, {});

@@ -13,6 +13,13 @@ function subscribe(onTick: () => void) {
 const currentMinute = () => Math.floor(Date.now() / 60_000) * 60_000;
 const currentDay = () => new Date().toISOString().slice(0, 10);
 
+const never = () => () => {};
+
+/** False during server rendering and hydration, true afterwards. */
+export function useHydrated(): boolean {
+  return useSyncExternalStore(never, () => true, () => false);
+}
+
 /** Today's UTC date as "YYYY-MM-DD", or null during server rendering. */
 export function useToday(): string | null {
   return useSyncExternalStore(subscribe, currentDay, () => null);
